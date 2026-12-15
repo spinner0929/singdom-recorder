@@ -151,6 +151,28 @@
     border-radius: 99px;
     pointer-events: none;
   }
+  .empty-song-overlay {
+    position: absolute;
+    inset: 0;
+    background: rgba(11, 17, 32, 0.92);
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 20px;
+    text-align: center;
+  }
+  .empty-song-overlay.hidden {
+    display: none;
+  }
+  .empty-song-msg {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--text-main);
+    line-height: 1.5;
+  }
 
   /* Lower Area: Mobile Recording Control Deck */
   .control-deck {
@@ -393,12 +415,19 @@
 </header>
 
 <div class="selector-bar">
-  <div class="song-title-badge" id="currentSongTitle">🎵 曲を読み込み中...</div>
-  <select class="part-select" id="partSelect" onchange="onPartChanged(this.value)"></select>
+  <div class="song-title-badge" id="currentSongTitle">🎵 曲が選択されていません</div>
+  <select class="part-select" id="partSelect" onchange="onPartChanged(this.value)" disabled>
+    <option>パート未選択</option>
+  </select>
 </div>
 
 <!-- Upper Pitch Bar & Lyrics View (Auto-zoomed to Part's Pitch Range) -->
 <div class="pitch-stage" id="pitchStage">
+  <div class="empty-song-overlay" id="emptySongOverlay">
+    <div style="font-size: 36px;">🎵</div>
+    <div class="empty-song-msg">曲一覧から曲を選んでください</div>
+    <button class="icon-btn primary" style="padding: 10px 18px; font-size: 14px;" onclick="openSongsModal()">📚 曲一覧を開く</button>
+  </div>
   <div class="keys-sidebar">
     <canvas id="keysCanvas"></canvas>
   </div>
@@ -480,12 +509,7 @@ const WAVE_BAND_HEIGHT = 38;
 const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 const PART_COLORS = ["#38bdf8", "#f472b6", "#34d399", "#fbbf24", "#a78bfa", "#fb7185"];
 
-let songData = {
-  title: "サンプル曲（カエルの合唱）",
-  bpm: 112,
-  totalBars: 8,
-  parts: []
-};
+let songData = null;
 let selectedPartIndex = 0;
 let viewMinPitch = 55;
 let viewMaxPitch = 74;
@@ -531,34 +555,28 @@ window.addEventListener("DOMContentLoaded", () => {
   const savedName = localStorage.getItem("singdom_author_name") || "";
   document.getElementById("memberNameInput").value = savedName;
 
-  loadFallbackDemo();
   setupRollInteractions();
   window.addEventListener("resize", renderAll);
-
-  // Auto-fetch songs from Spreadsheet on startup
-  fetchCloudSongs(true);
+  updateEmptyStateUI();
+  renderAll();
 });
 
-function loadFallbackDemo() {
-  const q = PPQ, h = PPQ * 2;
-  const notes = [
-    { pitch: 60, start: 0, duration: q, lyric: "か" },
-    { pitch: 62, start: q, duration: q, lyric: "え" },
-    { pitch: 64, start: q * 2, duration: q, lyric: "る" },
-    { pitch: 65, start: q * 3, duration: q, lyric: "の" },
-    { pitch: 64, start: q * 4, duration: q, lyric: "う" },
-    { pitch: 62, start: q * 5, duration: q, lyric: "た" },
-    { pitch: 60, start: q * 6, duration: h, lyric: "が" }
-  ];
-  songData = {
-    title: "カエルの合唱（デモ）",
-    bpm: 112,
-    totalBars: 4,
-    parts: [
-      { name: "Lead", color: "#38bdf8", wave: "triangle", volume: 0.85, notes }
-    ]
-  };
-  applySongToUI();
+function updateEmptyStateUI() {
+  const hasSong = Boolean(songData && songData.parts && songData.parts.length > 0);
+  const overlay = document.getElementById("emptySongOverlay");
+  const titleEl = document.getElementById("currentSongTitle");
+  const partSel = document.getElementById("partSelect");
+
+  if (overlay) overlay.classList.toggle("hidden", hasSong);
+  if (!hasSong) {
+    if (titleEl) titleEl.textContent = "🎵 曲が選択されていません";
+    if (partSel) {
+      partSel.innerHTML = "<option>パート未選択</option>";
+      partSel.disabled = true;
+    }
+  } else {
+    if (partSel) partSel.disabled = false;
+  }
 }
 
 function decodeSongFromString(code) {
@@ -585,6 +603,8 @@ function decodeSongFromString(code) {
 }
 
 function applySongToUI() {
+  updateEmptyStateUI();
+  if (!songData) return;
   document.getElementById("currentSongTitle").textContent = `🎵 ${songData.title}`;
   const sel = document.getElementById("partSelect");
   sel.innerHTML = "";
@@ -600,6 +620,7 @@ function applySongToUI() {
 }
 
 function onPartChanged(val) {
+  if (!songData) return;
   selectedPartIndex = Math.max(0, Math.min(songData.parts.length - 1, parseInt(val, 10) || 0));
   computePartPitchRange();
   renderAll();
@@ -607,6 +628,7 @@ function onPartChanged(val) {
 
 // Auto-fit vertical pitch range to selected part's min and max pitch (+2 semitones margin)
 function computePartPitchRange() {
+  if (!songData || !songData.parts) return;
   const part = songData.parts[selectedPartIndex];
   if (!part || !part.notes || part.notes.length === 0) {
     viewMinPitch = 55;
@@ -630,13 +652,13 @@ function computePartPitchRange() {
 // ============================================================================
 function openSongsModal() {
   document.getElementById("songsModal").classList.add("open");
-  fetchCloudSongs(false);
+  fetchCloudSongs();
 }
 function closeSongsModal() {
   document.getElementById("songsModal").classList.remove("open");
 }
 
-async function fetchCloudSongs(autoLoadFirst = false) {
+async function fetchCloudSongs() {
   const listEl = document.getElementById("songsListContainer");
   listEl.innerHTML = `<div style="text-align:center; color:var(--text-muted); padding:20px; font-size:13px;">スプレッドシートから曲一覧を取得中...</div>`;
   try {
@@ -648,14 +670,6 @@ async function fetchCloudSongs(autoLoadFirst = false) {
     if (!data.songs || data.songs.length === 0) {
       listEl.innerHTML = `<div style="text-align:center; color:var(--text-muted); padding:20px; font-size:13px;">保存されている曲がありません。</div>`;
       return;
-    }
-
-    if (autoLoadFirst) {
-      try {
-        songData = decodeSongFromString(data.songs[0].code);
-        selectedPartIndex = 0;
-        applySongToUI();
-      } catch (e) {}
     }
 
     listEl.innerHTML = "";
@@ -905,7 +919,8 @@ function renderAll() {
 
   // 2. Render Main Pitch Bar & Lyrics Roll
   const rCtx = rollCanvas.getContext("2d");
-  const totalTicks = songData.totalBars * PPQ * 4;
+  const totalBars = songData ? songData.totalBars : 8;
+  const totalTicks = totalBars * PPQ * 4;
   const viewportW = document.getElementById("rollViewport").clientWidth || 320;
   const width = Math.max(viewportW, Math.ceil(totalTicks * TICK_WIDTH) + 80);
   rollCanvas.width = width;
@@ -948,12 +963,12 @@ function renderAll() {
 
   rCtx.fillStyle = "#cbd5e1";
   rCtx.font = "bold 11px sans-serif";
-  for (let bar = 0; bar < songData.totalBars; bar++) {
+  for (let bar = 0; bar < totalBars; bar++) {
     rCtx.fillText(`${bar + 1}`, bar * PPQ * 4 * TICK_WIDTH + 5, 16);
   }
 
   // Selected Part Pitch Bars & Lyrics
-  const part = songData.parts[selectedPartIndex];
+  const part = songData && songData.parts ? songData.parts[selectedPartIndex] : null;
   if (part) {
     part.notes.forEach(note => {
       if (note.pitch < viewMinPitch || note.pitch > viewMaxPitch) return;
@@ -1068,6 +1083,7 @@ function setupRollInteractions() {
 }
 
 function seekToTick(tick) {
+  if (!songData) return;
   const maxTick = songData.totalBars * PPQ * 4;
   currentTick = Math.max(0, Math.min(maxTick, tick));
   if (isPlaying) {
@@ -1154,6 +1170,11 @@ function stopActiveSounds() {
 }
 
 function togglePlay() {
+  if (!songData) {
+    showToast("先に曲一覧から曲を選択してください", true);
+    openSongsModal();
+    return;
+  }
   if (isRecording) {
     stopRec();
     return;
@@ -1166,6 +1187,7 @@ function togglePlay() {
 }
 
 function startPlay(withCountIn) {
+  if (!songData) return;
   ensureAudioCtx();
   if (isPlaying) return;
   isPlaying = true;
@@ -1239,8 +1261,8 @@ function playbackTick() {
     });
   }
 
-  // Metronome click (silent during actual recording if guideMuted is ON to avoid mic bleed)
-  if (!(isRecording && guideMuted)) {
+  // Metronome click: completely OFF whenever guideMuted is ON (both playback and recording)
+  if (!guideMuted) {
     const beatIdx = Math.floor((currentTick + lookahead) / PPQ);
     if (beatIdx > lastMetroBeat) {
       lastMetroBeat = beatIdx;
@@ -1264,6 +1286,11 @@ function playbackTick() {
 // High-Quality Microphone Recording (iOS/Android Compatible with Auto-Fallback)
 // ============================================================================
 async function toggleRec() {
+  if (!songData) {
+    showToast("先に曲一覧から曲を選択してください", true);
+    openSongsModal();
+    return;
+  }
   if (isRecording) {
     stopRec();
   } else {
@@ -1271,8 +1298,13 @@ async function toggleRec() {
   }
 }
 
+function isIOSDevice() {
+  return /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+
 async function startRec() {
-  if (isRecording) return;
+  if (isRecording || !songData) return;
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     showToast("HTTPS環境または対応ブラウザ（Safari / Chrome）で開いてください", true);
     return;
@@ -1281,17 +1313,22 @@ async function startRec() {
   if (isPlaying) pausePlay();
 
   try {
-    // Try music-optimized constraints first, then fallback to standard { audio: true } for iOS/Android compatibility
-    try {
-      recStream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false
-        }
-      });
-    } catch (constraintErr) {
+    // On iOS Safari, disabling echoCancellation forces the OS into low-volume earpiece/call routing.
+    // Keeping standard audio constraints on iOS preserves full media speaker volume and mic sensitivity.
+    if (isIOSDevice()) {
       recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } else {
+      try {
+        recStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false
+          }
+        });
+      } catch (constraintErr) {
+        recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      }
     }
   } catch (err) {
     const isGasIframe = window.location.hostname.includes("googleusercontent.com") || window.location.hostname.includes("script.google.com");
@@ -1369,6 +1406,21 @@ function stopRec() {
       merged.set(chunk, offset);
       offset += chunk.length;
     });
+
+    // Auto-normalize quiet mobile mic input (up to +14dB / 5.0x gain with soft limiter)
+    let peakVal = 0;
+    for (let i = 0; i < totalSamples; i++) {
+      const abs = Math.abs(merged[i]);
+      if (abs > peakVal) peakVal = abs;
+    }
+    if (peakVal > 0.002 && peakVal < 0.85) {
+      const targetPeak = 0.85;
+      const gainFactor = Math.min(5.0, targetPeak / peakVal);
+      for (let i = 0; i < totalSamples; i++) {
+        const amplified = merged[i] * gainFactor;
+        merged[i] = Math.tanh(amplified);
+      }
+    }
 
     const audioBuf = audioCtx.createBuffer(1, totalSamples, recSampleRate);
     audioBuf.copyToChannel(merged, 0);
