@@ -1,0 +1,1608 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Singdom Recorder - パート録音アプリ</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/lz-string/1.5.0/lz-string.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<style>
+  :root {
+    --bg-main: #0b1120;
+    --bg-panel: #162032;
+    --bg-card: #1e293b;
+    --bg-hover: #334155;
+    --text-main: #f8fafc;
+    --text-muted: #94a3b8;
+    --accent: #38bdf8;
+    --accent-dark: #0284c7;
+    --rec: #ef4444;
+    --rec-dark: #b91c1c;
+    --success: #10b981;
+    --border: #334155;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
+    background: var(--bg-main);
+    color: var(--text-main);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    user-select: none;
+  }
+  body {
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Top Compact Header */
+  header {
+    background: var(--bg-panel);
+    border-bottom: 1px solid var(--border);
+    padding: 8px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .app-logo {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 15px;
+    font-weight: 800;
+    color: var(--accent);
+    white-space: nowrap;
+  }
+  .header-btns {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .icon-btn {
+    background: var(--bg-card);
+    color: var(--text-main);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 7px 11px;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+  }
+  .icon-btn:active { transform: scale(0.96); }
+  .icon-btn.primary { background: var(--accent); color: #0f172a; border-color: var(--accent); }
+  .icon-btn.success { background: var(--success); color: #0f172a; border-color: var(--success); }
+
+  /* Song & Part Selector Bar */
+  .selector-bar {
+    background: #111827;
+    border-bottom: 1px solid var(--border);
+    padding: 7px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .song-title-badge {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text-main);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex: 1;
+    min-width: 0;
+  }
+  .part-select {
+    background: var(--bg-card);
+    color: var(--text-main);
+    border: 1px solid var(--accent);
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 13px;
+    font-weight: 700;
+    max-width: 150px;
+    outline: none;
+  }
+
+  /* Upper Area: Pitch Bar & Lyrics Canvas (Auto-fitted to Part's Min-Max Pitch) */
+  .pitch-stage {
+    flex: 1;
+    min-height: 180px;
+    display: flex;
+    position: relative;
+    overflow: hidden;
+    background: #090e1a;
+    border-bottom: 1px solid var(--border);
+  }
+  .keys-sidebar {
+    width: 46px;
+    background: var(--bg-panel);
+    border-right: 1px solid var(--border);
+    flex-shrink: 0;
+    z-index: 5;
+  }
+  .roll-viewport {
+    flex: 1;
+    overflow-x: auto;
+    overflow-y: hidden;
+    position: relative;
+    touch-action: pan-x;
+  }
+  canvas {
+    display: block;
+  }
+  .stage-hint {
+    position: absolute;
+    bottom: 6px;
+    right: 8px;
+    background: rgba(15, 23, 42, 0.78);
+    border: 1px solid var(--border);
+    color: var(--text-muted);
+    font-size: 10px;
+    padding: 2px 7px;
+    border-radius: 99px;
+    pointer-events: none;
+  }
+
+  /* Lower Area: Mobile Recording Control Deck */
+  .control-deck {
+    background: var(--bg-panel);
+    padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    flex-shrink: 0;
+  }
+
+  /* Recorded Takes Strip */
+  .takes-strip {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    overflow-x: auto;
+    min-height: 30px;
+    padding-bottom: 2px;
+  }
+  .takes-label {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+  .take-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: rgba(239, 68, 68, 0.16);
+    border: 1px solid var(--rec);
+    color: #fecaca;
+    border-radius: 99px;
+    padding: 4px 10px;
+    font-size: 11px;
+    font-weight: 700;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .take-del-btn {
+    background: var(--rec);
+    color: #fff;
+    border: none;
+    border-radius: 50%;
+    width: 18px;
+    height: 18px;
+    font-size: 11px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+
+  /* Guide Mute & Position Row */
+  .status-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .pos-badge {
+    font-family: monospace;
+    font-size: 16px;
+    font-weight: 800;
+    color: var(--accent);
+    background: var(--bg-main);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 6px 12px;
+    min-width: 76px;
+    text-align: center;
+  }
+  .mute-pill {
+    flex: 1;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    color: var(--text-main);
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+  .mute-pill.muted {
+    background: rgba(239, 68, 68, 0.2);
+    border-color: var(--rec);
+    color: #fca5a5;
+  }
+
+  /* Big Thumb-Friendly Transport Buttons */
+  .transport-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1.5fr;
+    gap: 8px;
+  }
+  .big-btn {
+    border: none;
+    border-radius: 12px;
+    padding: 14px 8px;
+    font-size: 15px;
+    font-weight: 800;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    transition: transform 0.06s, opacity 0.15s;
+  }
+  .big-btn:active { transform: scale(0.97); }
+  .btn-stop { background: var(--bg-card); color: var(--text-main); border: 1px solid var(--border); }
+  .btn-play { background: var(--accent); color: #0f172a; }
+  .btn-rec { background: var(--rec); color: #fff; box-shadow: 0 4px 14px rgba(239, 68, 68, 0.35); }
+  .btn-rec.recording {
+    background: #dc2626;
+    animation: pulseRec 1s infinite;
+  }
+  @keyframes pulseRec {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.75); }
+    50% { box-shadow: 0 0 0 8px rgba(239, 68, 68, 0); }
+  }
+
+  /* Modals */
+  .modal-backdrop {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.78);
+    z-index: 100;
+    align-items: center;
+    justify-content: center;
+    padding: 14px;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal-card {
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    width: 100%;
+    max-width: 440px;
+    max-height: 85vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    box-shadow: 0 20px 40px rgba(0, 0, 0, 0.6);
+  }
+  .modal-head {
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .modal-head h2 { font-size: 15px; color: var(--accent); }
+  .modal-body {
+    padding: 12px 14px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .song-item {
+    background: var(--bg-main);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .song-item-title { font-size: 14px; font-weight: 700; }
+  .song-item-meta { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+
+  .form-input {
+    width: 100%;
+    background: var(--bg-main);
+    border: 1px solid var(--border);
+    color: var(--text-main);
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 14px;
+    outline: none;
+  }
+  .export-action-btn {
+    width: 100%;
+    padding: 12px;
+    border-radius: 10px;
+    border: none;
+    font-size: 14px;
+    font-weight: 800;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+  }
+
+  /* Toast */
+  .toast {
+    position: fixed;
+    top: 14px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: #0f172a;
+    border: 1px solid var(--accent);
+    color: #fff;
+    padding: 9px 16px;
+    border-radius: 99px;
+    font-size: 12px;
+    font-weight: 700;
+    z-index: 300;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5);
+    display: none;
+    white-space: nowrap;
+    max-width: 92vw;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .toast.show { display: block; }
+</style>
+</head>
+<body>
+
+<div class="toast" id="toast"></div>
+
+<header>
+  <div class="app-logo">🎤 Singdom Recorder</div>
+  <div class="header-btns">
+    <button class="icon-btn primary" onclick="openSongsModal()" title="クラウドから曲を選択">📚 曲一覧</button>
+    <button class="icon-btn" onclick="document.getElementById('xmlFileInput').click()" title="MusicXMLファイルを読み込み">📂 XML</button>
+    <button class="icon-btn success" onclick="openExportModal()" title="録音を保存・提出">💾 保存</button>
+    <input type="file" id="xmlFileInput" accept=".musicxml,.xml,.mxl" style="display:none" onchange="handleLocalXmlUpload(event)">
+  </div>
+</header>
+
+<div class="selector-bar">
+  <div class="song-title-badge" id="currentSongTitle">🎵 曲を読み込み中...</div>
+  <select class="part-select" id="partSelect" onchange="onPartChanged(this.value)"></select>
+</div>
+
+<!-- Upper Pitch Bar & Lyrics View (Auto-zoomed to Part's Pitch Range) -->
+<div class="pitch-stage" id="pitchStage">
+  <div class="keys-sidebar">
+    <canvas id="keysCanvas"></canvas>
+  </div>
+  <div class="roll-viewport" id="rollViewport">
+    <canvas id="rollCanvas"></canvas>
+  </div>
+  <div class="stage-hint">タップで位置移動・スワイプでスクロール</div>
+</div>
+
+<!-- Lower Mobile Recording Control Deck -->
+<div class="control-deck">
+  <div class="takes-strip" id="takesStrip">
+    <span class="takes-label">🎙 録音:</span>
+    <span style="font-size:11px; color:var(--text-muted);">未録音（赤い線の位置から録音開始）</span>
+  </div>
+
+  <div class="status-row">
+    <div class="pos-badge" id="posBadge">1.1</div>
+    <button class="mute-pill" id="btnGuideMute" onclick="toggleGuideMute()">
+      🔊 ガイド音あり（イヤホン用）
+    </button>
+  </div>
+
+  <div class="transport-row">
+    <button class="big-btn btn-stop" onclick="stopAll()">⏹ 停止</button>
+    <button class="big-btn btn-play" id="btnPlay" onclick="togglePlay()">▶ 再生</button>
+    <button class="big-btn btn-rec" id="btnRec" onclick="toggleRec()">🎙 録音</button>
+  </div>
+</div>
+
+<!-- Songs List Modal -->
+<div class="modal-backdrop" id="songsModal">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2>📚 曲を選択（スプレッドシート連携）</h2>
+      <button class="icon-btn" onclick="closeSongsModal()">✕</button>
+    </div>
+    <div class="modal-body" id="songsListContainer">
+      <div style="text-align:center; color:var(--text-muted); padding:20px; font-size:13px;">曲一覧を取得中...</div>
+    </div>
+  </div>
+</div>
+
+<!-- Export / Submit Modal -->
+<div class="modal-backdrop" id="exportModal">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2>💾 録音データの保存・提出</h2>
+      <button class="icon-btn" onclick="closeExportModal()">✕</button>
+    </div>
+    <div class="modal-body">
+      <p style="font-size:12px; color:var(--text-muted); line-height:1.5;">
+        録音したセクションを1本のWAV音声にまとめて、スマホ本体へのダウンロードまたはスプレッドシート2へ送信できます。
+      </p>
+      <button class="export-action-btn" style="background:var(--accent); color:#0f172a;" onclick="downloadLocalWav()">
+        📱 スマホ端末にダウンロード (.wav)
+      </button>
+      <hr style="border:none; border-top:1px solid var(--border); margin:4px 0;">
+      <label style="font-size:12px; font-weight:700;">録音者名（メンバー名）</label>
+      <input type="text" class="form-input" id="memberNameInput" placeholder="例: 田中">
+      <label style="font-size:12px; font-weight:700;">メモ（任意）</label>
+      <input type="text" class="form-input" id="recMemoInput" placeholder="例: サビまで録りました">
+      <button class="export-action-btn" id="btnUploadSheet2" style="background:var(--success); color:#0f172a;" onclick="submitToSheet2()">
+        ☁️ スプレッドシート2に提出・保存
+      </button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ============================================================================
+// Configuration & State
+// ============================================================================
+const GAS_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbx5Pq6AG54P-3281ypGpOjrAteE1DGsUhiBzP3K2gLxaxfw97Rsfq1QyRe3yOPLi9sDlw/exec";
+const PPQ = 480;
+const TICK_WIDTH = 0.11;
+const RULER_HEIGHT = 24;
+const WAVE_BAND_HEIGHT = 38;
+const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+const PART_COLORS = ["#38bdf8", "#f472b6", "#34d399", "#fbbf24", "#a78bfa", "#fb7185"];
+
+let songData = {
+  title: "サンプル曲（カエルの合唱）",
+  bpm: 112,
+  totalBars: 8,
+  parts: []
+};
+let selectedPartIndex = 0;
+let viewMinPitch = 55;
+let viewMaxPitch = 74;
+
+// Audio & Transport State
+let audioCtx = null;
+let isPlaying = false;
+let isRecording = false;
+let guideMuted = false;
+let currentTick = 0;
+let playStartTime = 0;
+let playStartTick = 0;
+let animFrameId = null;
+let scheduledNoteIds = new Set();
+let activeOscillators = [];
+let activeTakeSources = [];
+let lastMetroBeat = -1;
+let lastCountBeat = -1;
+
+// Recording State
+let recStream = null;
+let recNodes = null;
+let recStartTick = 0;
+let recChunks = [];
+let recSampleRate = 48000;
+let recordedTakes = []; // [{ id, partName, startTick, durationTick, audioBuffer, peaks }]
+
+// Toast Helper
+let toastTimer = null;
+function showToast(msg, isErr = false) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.style.borderColor = isErr ? "var(--rec)" : "var(--accent)";
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 3800);
+}
+
+// ============================================================================
+// Initialization & Song Loading
+// ============================================================================
+window.addEventListener("DOMContentLoaded", () => {
+  const savedName = localStorage.getItem("singdom_author_name") || "";
+  document.getElementById("memberNameInput").value = savedName;
+
+  loadFallbackDemo();
+  setupRollInteractions();
+  window.addEventListener("resize", renderAll);
+
+  // Auto-fetch songs from Spreadsheet on startup
+  fetchCloudSongs(true);
+});
+
+function loadFallbackDemo() {
+  const q = PPQ, h = PPQ * 2;
+  const notes = [
+    { pitch: 60, start: 0, duration: q, lyric: "か" },
+    { pitch: 62, start: q, duration: q, lyric: "え" },
+    { pitch: 64, start: q * 2, duration: q, lyric: "る" },
+    { pitch: 65, start: q * 3, duration: q, lyric: "の" },
+    { pitch: 64, start: q * 4, duration: q, lyric: "う" },
+    { pitch: 62, start: q * 5, duration: q, lyric: "た" },
+    { pitch: 60, start: q * 6, duration: h, lyric: "が" }
+  ];
+  songData = {
+    title: "カエルの合唱（デモ）",
+    bpm: 112,
+    totalBars: 4,
+    parts: [
+      { name: "Lead", color: "#38bdf8", wave: "triangle", volume: 0.85, notes }
+    ]
+  };
+  applySongToUI();
+}
+
+function decodeSongFromString(code) {
+  const jsonStr = LZString.decompressFromEncodedURIComponent(code.trim());
+  if (!jsonStr) throw new Error("曲データの展開に失敗しました");
+  const compact = JSON.parse(jsonStr);
+  return {
+    title: compact.t || "無題の曲",
+    bpm: compact.b || 120,
+    totalBars: compact.m || 8,
+    parts: (compact.p || []).map((pt, idx) => ({
+      name: pt.n || `Part ${idx + 1}`,
+      color: pt.c || PART_COLORS[idx % PART_COLORS.length],
+      wave: pt.w || "triangle",
+      volume: typeof pt.v === "number" ? pt.v : 0.85,
+      notes: (pt.notes || []).map(arr => ({
+        pitch: arr[0],
+        start: arr[1],
+        duration: arr[2],
+        lyric: arr[3] || ""
+      }))
+    }))
+  };
+}
+
+function applySongToUI() {
+  document.getElementById("currentSongTitle").textContent = `🎵 ${songData.title}`;
+  const sel = document.getElementById("partSelect");
+  sel.innerHTML = "";
+  songData.parts.forEach((p, idx) => {
+    const opt = document.createElement("option");
+    opt.value = String(idx);
+    opt.textContent = `🎤 ${p.name}`;
+    if (idx === selectedPartIndex) opt.selected = true;
+    sel.appendChild(opt);
+  });
+  computePartPitchRange();
+  renderAll();
+}
+
+function onPartChanged(val) {
+  selectedPartIndex = Math.max(0, Math.min(songData.parts.length - 1, parseInt(val, 10) || 0));
+  computePartPitchRange();
+  renderAll();
+}
+
+// Auto-fit vertical pitch range to selected part's min and max pitch (+2 semitones margin)
+function computePartPitchRange() {
+  const part = songData.parts[selectedPartIndex];
+  if (!part || !part.notes || part.notes.length === 0) {
+    viewMinPitch = 55;
+    viewMaxPitch = 74;
+    return;
+  }
+  const pitches = part.notes.map(n => n.pitch);
+  const minP = Math.min(...pitches);
+  const maxP = Math.max(...pitches);
+  viewMinPitch = Math.max(24, minP - 2);
+  viewMaxPitch = Math.min(96, maxP + 2);
+  if (viewMaxPitch - viewMinPitch < 10) {
+    const mid = Math.round((viewMinPitch + viewMaxPitch) / 2);
+    viewMinPitch = mid - 5;
+    viewMaxPitch = mid + 5;
+  }
+}
+
+// ============================================================================
+// Cloud Songs Modal (GAS Spreadsheet 1)
+// ============================================================================
+function openSongsModal() {
+  document.getElementById("songsModal").classList.add("open");
+  fetchCloudSongs(false);
+}
+function closeSongsModal() {
+  document.getElementById("songsModal").classList.remove("open");
+}
+
+async function fetchCloudSongs(autoLoadFirst = false) {
+  const listEl = document.getElementById("songsListContainer");
+  listEl.innerHTML = `<div style="text-align:center; color:var(--text-muted); padding:20px; font-size:13px;">スプレッドシートから曲一覧を取得中...</div>`;
+  try {
+    const apiUrl = `${GAS_WEB_APP_URL}?api=songs`;
+    const res = await fetch(apiUrl);
+    const data = await res.json();
+    if (data.status !== "ok") throw new Error(data.message || "取得失敗");
+
+    if (!data.songs || data.songs.length === 0) {
+      listEl.innerHTML = `<div style="text-align:center; color:var(--text-muted); padding:20px; font-size:13px;">保存されている曲がありません。</div>`;
+      return;
+    }
+
+    if (autoLoadFirst) {
+      try {
+        songData = decodeSongFromString(data.songs[0].code);
+        selectedPartIndex = 0;
+        applySongToUI();
+      } catch (e) {}
+    }
+
+    listEl.innerHTML = "";
+    data.songs.forEach(item => {
+      const card = document.createElement("div");
+      card.className = "song-item";
+
+      const info = document.createElement("div");
+      info.style.minWidth = "0";
+      info.style.flex = "1";
+      const title = document.createElement("div");
+      title.className = "song-item-title";
+      title.textContent = item.title;
+      const meta = document.createElement("div");
+      meta.className = "song-item-meta";
+      meta.textContent = `作成者: ${item.author || "名無し"} ｜ ${item.updatedAt || ""}`;
+      info.append(title, meta);
+
+      const loadBtn = document.createElement("button");
+      loadBtn.className = "icon-btn primary";
+      loadBtn.textContent = "選択";
+      loadBtn.onclick = () => {
+        try {
+          stopAll();
+          songData = decodeSongFromString(item.code);
+          selectedPartIndex = 0;
+          recordedTakes = [];
+          renderTakesStrip();
+          applySongToUI();
+          closeSongsModal();
+          showToast(`「${item.title}」を読み込みました`);
+        } catch (err) {
+          showToast("曲データの展開に失敗しました", true);
+        }
+      };
+
+      card.append(info, loadBtn);
+      listEl.appendChild(card);
+    });
+  } catch (err) {
+    listEl.innerHTML = `<div style="text-align:center; color:var(--rec); padding:20px; font-size:12px;">読み込みエラー: ${err.message}</div>`;
+  }
+}
+
+// ============================================================================
+// Local MusicXML (.musicxml / .xml / .mxl) Loader
+// ============================================================================
+async function handleLocalXmlUpload(e) {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  const lower = file.name.toLowerCase();
+  const baseTitle = file.name.replace(/\.(musicxml|xml|mxl)$/i, "");
+
+  try {
+    let xmlText = "";
+    if (lower.endsWith(".mxl")) {
+      const zip = await JSZip.loadAsync(await file.arrayBuffer());
+      let entry = null;
+      const container = zip.file("META-INF/container.xml");
+      if (container) {
+        const cDoc = new DOMParser().parseFromString(await container.async("string"), "application/xml");
+        const path = cDoc.querySelector("rootfile")?.getAttribute("full-path");
+        if (path && zip.file(path)) entry = zip.file(path);
+      }
+      if (!entry) {
+        zip.forEach((rel, obj) => {
+          if (!entry && !rel.startsWith("META-INF/") && /\.(musicxml|xml)$/i.test(rel)) entry = obj;
+        });
+      }
+      if (!entry) throw new Error("MXL内にMusicXMLが見つかりません");
+      xmlText = await entry.async("string");
+    } else {
+      xmlText = await file.text();
+    }
+
+    stopAll();
+    songData = parseMusicXml(xmlText, baseTitle);
+    selectedPartIndex = 0;
+    recordedTakes = [];
+    renderTakesStrip();
+    applySongToUI();
+    showToast(`「${songData.title}」を読み込みました`);
+  } catch (err) {
+    showToast("XML読込エラー: " + err.message, true);
+  }
+}
+
+function parseMusicXml(xmlText, defaultTitle) {
+  const doc = new DOMParser().parseFromString(xmlText, "application/xml");
+  if (doc.querySelector("parsererror")) throw new Error("MusicXMLの解析に失敗しました");
+
+  const title = doc.querySelector("work > work-title")?.textContent?.trim()
+    || doc.querySelector("movement-title")?.textContent?.trim()
+    || defaultTitle;
+
+  const partNames = new Map();
+  doc.querySelectorAll("part-list > score-part").forEach(sp => {
+    const id = sp.getAttribute("id");
+    const name = sp.querySelector("part-name")?.textContent?.trim() || id;
+    if (id) partNames.set(id, name);
+  });
+
+  let bpm = 120;
+  const soundEl = doc.querySelector("sound[tempo]");
+  if (soundEl) {
+    const t = parseFloat(soundEl.getAttribute("tempo"));
+    if (!isNaN(t) && t > 0) bpm = Math.round(t);
+  }
+
+  const stepMap = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+  const parts = [];
+  let maxTick = PPQ * 16;
+
+  doc.querySelectorAll("part").forEach(partEl => {
+    const pid = partEl.getAttribute("id") || "";
+    const pName = partNames.get(pid) || `Part ${parts.length + 1}`;
+    let divisions = 1;
+    let cursor = 0;
+    let lastStart = 0;
+    const notes = [];
+    const ties = new Map();
+
+    partEl.querySelectorAll("measure").forEach(mEl => {
+      for (const ch of mEl.children) {
+        const tag = ch.tagName.toLowerCase();
+        if (tag === "attributes") {
+          const d = parseFloat(ch.querySelector("divisions")?.textContent || "0");
+          if (d > 0) divisions = d;
+        } else if (tag === "backup") {
+          const dur = parseFloat(ch.querySelector("duration")?.textContent || "0");
+          cursor = Math.max(0, cursor - Math.round((dur / divisions) * PPQ));
+        } else if (tag === "forward") {
+          const dur = parseFloat(ch.querySelector("duration")?.textContent || "0");
+          cursor += Math.round((dur / divisions) * PPQ);
+        } else if (tag === "note") {
+          if (ch.querySelector("grace")) continue;
+          const isChord = Boolean(ch.querySelector("chord"));
+          const isRest = Boolean(ch.querySelector("rest"));
+          const dur = parseFloat(ch.querySelector("duration")?.textContent || "0");
+          const durTicks = Math.max(1, Math.round((dur / divisions) * PPQ));
+          const start = isChord ? lastStart : cursor;
+          if (!isChord) {
+            lastStart = cursor;
+            cursor += durTicks;
+          }
+          if (isRest) continue;
+
+          const pEl = ch.querySelector("pitch");
+          if (!pEl) continue;
+          const step = (pEl.querySelector("step")?.textContent || "C").trim().toUpperCase();
+          const alter = parseFloat(pEl.querySelector("alter")?.textContent || "0") || 0;
+          const oct = parseInt(pEl.querySelector("octave")?.textContent || "4", 10);
+          const midiPitch = (oct + 1) * 12 + (stepMap[step] ?? 0) + Math.round(alter);
+          const lyric = (ch.querySelector("lyric[number='1'] text") || ch.querySelector("lyric text"))?.textContent?.trim() || "";
+
+          const tieTypes = Array.from(ch.querySelectorAll("tie")).map(t => t.getAttribute("type"));
+          const hasStop = tieTypes.includes("stop");
+          const hasStart = tieTypes.includes("start");
+
+          if (hasStop && ties.has(midiPitch)) {
+            const prev = ties.get(midiPitch);
+            prev.duration += durTicks;
+            if (!prev.lyric && lyric) prev.lyric = lyric;
+            if (!hasStart) ties.delete(midiPitch);
+            if (prev.start + prev.duration > maxTick) maxTick = prev.start + prev.duration;
+          } else {
+            const n = { pitch: midiPitch, start, duration: durTicks, lyric };
+            notes.push(n);
+            if (hasStart) ties.set(midiPitch, n);
+            if (start + durTicks > maxTick) maxTick = start + durTicks;
+          }
+        }
+      }
+    });
+
+    if (notes.length > 0) {
+      notes.sort((a, b) => a.start - b.start);
+      parts.push({
+        name: pName,
+        color: PART_COLORS[parts.length % PART_COLORS.length],
+        wave: "triangle",
+        volume: 0.85,
+        notes
+      });
+    }
+  });
+
+  if (parts.length === 0) throw new Error("有効な音符が見つかりませんでした");
+  return {
+    title,
+    bpm,
+    totalBars: Math.max(4, Math.ceil(maxTick / (PPQ * 4))),
+    parts
+  };
+}
+
+// ============================================================================
+// Pitch Bar & Lyrics Canvas Renderer (Auto-zoomed to Selected Part)
+// ============================================================================
+function renderAll() {
+  const stage = document.getElementById("pitchStage");
+  const keysCanvas = document.getElementById("keysCanvas");
+  const rollCanvas = document.getElementById("rollCanvas");
+  if (!stage || !keysCanvas || !rollCanvas) return;
+
+  const stageH = Math.max(180, stage.clientHeight);
+  const numRows = viewMaxPitch - viewMinPitch + 1;
+  const noteAreaH = stageH - RULER_HEIGHT - WAVE_BAND_HEIGHT;
+  const rowH = Math.max(14, noteAreaH / numRows);
+
+  // 1. Render Left Piano Keys
+  const kCtx = keysCanvas.getContext("2d");
+  keysCanvas.width = 46;
+  keysCanvas.height = stageH;
+
+  kCtx.fillStyle = "#162032";
+  kCtx.fillRect(0, 0, 46, stageH);
+  kCtx.fillStyle = "#0f172a";
+  kCtx.fillRect(0, 0, 46, RULER_HEIGHT);
+
+  for (let i = 0; i < numRows; i++) {
+    const pitch = viewMaxPitch - i;
+    const y = RULER_HEIGHT + i * rowH;
+    const noteIdx = pitch % 12;
+    const isBlack = [1, 3, 6, 8, 10].includes(noteIdx);
+
+    kCtx.fillStyle = isBlack ? "#1e293b" : "#f1f5f9";
+    kCtx.fillRect(0, y, 46, rowH);
+    kCtx.strokeStyle = "#64748b";
+    kCtx.strokeRect(0, y, 46, rowH);
+
+    kCtx.fillStyle = isBlack ? "#cbd5e1" : "#0f172a";
+    kCtx.font = noteIdx === 0 ? "bold 10px sans-serif" : "9px sans-serif";
+    const oct = Math.floor(pitch / 12) - 1;
+    kCtx.fillText(`${NOTE_NAMES[noteIdx]}${oct}`, 4, y + rowH - Math.max(3, Math.floor((rowH - 10) / 2)));
+  }
+
+  // Recorded lane label on keys sidebar
+  kCtx.fillStyle = "#1e293b";
+  kCtx.fillRect(0, stageH - WAVE_BAND_HEIGHT, 46, WAVE_BAND_HEIGHT);
+  kCtx.strokeStyle = "#475569";
+  kCtx.strokeRect(0, stageH - WAVE_BAND_HEIGHT, 46, WAVE_BAND_HEIGHT);
+  kCtx.fillStyle = "#fca5a5";
+  kCtx.font = "bold 10px sans-serif";
+  kCtx.fillText("🎙録音", 5, stageH - 15);
+
+  // 2. Render Main Pitch Bar & Lyrics Roll
+  const rCtx = rollCanvas.getContext("2d");
+  const totalTicks = songData.totalBars * PPQ * 4;
+  const viewportW = document.getElementById("rollViewport").clientWidth || 320;
+  const width = Math.max(viewportW, Math.ceil(totalTicks * TICK_WIDTH) + 80);
+  rollCanvas.width = width;
+  rollCanvas.height = stageH;
+
+  // Pitch lanes
+  for (let i = 0; i < numRows; i++) {
+    const pitch = viewMaxPitch - i;
+    const y = RULER_HEIGHT + i * rowH;
+    const isBlack = [1, 3, 6, 8, 10].includes(pitch % 12);
+    rCtx.fillStyle = isBlack ? "#0c1322" : "#131c31";
+    rCtx.fillRect(0, y, width, rowH);
+    rCtx.strokeStyle = "#1e293b";
+    rCtx.beginPath();
+    rCtx.moveTo(0, y + rowH);
+    rCtx.lineTo(width, y + rowH);
+    rCtx.stroke();
+  }
+
+  // Beat & Bar Grid
+  for (let t = 0; t <= totalTicks; t += PPQ) {
+    const x = Math.round(t * TICK_WIDTH) + 0.5;
+    const isBar = (t % (PPQ * 4) === 0);
+    rCtx.strokeStyle = isBar ? "#475569" : "#1e293b";
+    rCtx.lineWidth = isBar ? 1.5 : 1;
+    rCtx.beginPath();
+    rCtx.moveTo(x, RULER_HEIGHT);
+    rCtx.lineTo(x, stageH - WAVE_BAND_HEIGHT);
+    rCtx.stroke();
+  }
+
+  // Top Bar Ruler
+  rCtx.fillStyle = "#162032";
+  rCtx.fillRect(0, 0, width, RULER_HEIGHT);
+  rCtx.strokeStyle = "#334155";
+  rCtx.beginPath();
+  rCtx.moveTo(0, RULER_HEIGHT);
+  rCtx.lineTo(width, RULER_HEIGHT);
+  rCtx.stroke();
+
+  rCtx.fillStyle = "#cbd5e1";
+  rCtx.font = "bold 11px sans-serif";
+  for (let bar = 0; bar < songData.totalBars; bar++) {
+    rCtx.fillText(`${bar + 1}`, bar * PPQ * 4 * TICK_WIDTH + 5, 16);
+  }
+
+  // Selected Part Pitch Bars & Lyrics
+  const part = songData.parts[selectedPartIndex];
+  if (part) {
+    part.notes.forEach(note => {
+      if (note.pitch < viewMinPitch || note.pitch > viewMaxPitch) return;
+      const row = viewMaxPitch - note.pitch;
+      const x = note.start * TICK_WIDTH;
+      const y = RULER_HEIGHT + row * rowH + 1.5;
+      const w = Math.max(8, note.duration * TICK_WIDTH - 1.5);
+      const h = Math.max(8, rowH - 3);
+
+      const isHit = isPlaying && currentTick >= note.start && currentTick <= (note.start + note.duration);
+      rCtx.fillStyle = isHit ? "#ffffff" : (part.color || "#38bdf8");
+      rCtx.beginPath();
+      rCtx.roundRect(x, y, w, h, 5);
+      rCtx.fill();
+
+      rCtx.strokeStyle = "#0f172a";
+      rCtx.lineWidth = 1;
+      rCtx.stroke();
+
+      if (note.lyric) {
+        const fSize = Math.max(11, Math.min(15, Math.floor(rowH * 0.65)));
+        rCtx.font = `bold ${fSize}px sans-serif`;
+        rCtx.fillStyle = "#0f172a";
+        rCtx.fillText(note.lyric, x + 5, y + h - Math.max(3, Math.floor((h - fSize) / 2)));
+      }
+    });
+  }
+
+  // Bottom Recorded Waveform Strip
+  const waveY = stageH - WAVE_BAND_HEIGHT;
+  rCtx.fillStyle = "#0f172a";
+  rCtx.fillRect(0, waveY, width, WAVE_BAND_HEIGHT);
+  rCtx.strokeStyle = "#334155";
+  rCtx.beginPath();
+  rCtx.moveTo(0, waveY);
+  rCtx.lineTo(width, waveY);
+  rCtx.stroke();
+
+  recordedTakes.forEach(take => {
+    const sx = take.startTick * TICK_WIDTH;
+    const sw = Math.max(8, take.durationTick * TICK_WIDTH);
+    rCtx.fillStyle = "rgba(239, 68, 68, 0.25)";
+    rCtx.strokeStyle = "#ef4444";
+    rCtx.lineWidth = 1.2;
+    rCtx.beginPath();
+    rCtx.roundRect(sx, waveY + 3, sw, WAVE_BAND_HEIGHT - 6, 5);
+    rCtx.fill();
+    rCtx.stroke();
+
+    if (take.peaks && take.peaks.length > 0) {
+      const midY = waveY + WAVE_BAND_HEIGHT / 2;
+      const stepX = sw / take.peaks.length;
+      rCtx.strokeStyle = "#fca5a5";
+      rCtx.beginPath();
+      take.peaks.forEach((pk, idx) => {
+        const px = sx + idx * stepX;
+        const amp = Math.max(2, pk * (WAVE_BAND_HEIGHT * 0.36));
+        rCtx.moveTo(px, midY - amp);
+        rCtx.lineTo(px, midY + amp);
+      });
+      rCtx.stroke();
+    }
+  });
+
+  if (isRecording && currentTick >= recStartTick) {
+    const rx = recStartTick * TICK_WIDTH;
+    const rw = Math.max(4, (currentTick - recStartTick) * TICK_WIDTH);
+    rCtx.fillStyle = "rgba(239, 68, 68, 0.45)";
+    rCtx.fillRect(rx, waveY + 3, rw, WAVE_BAND_HEIGHT - 6);
+  }
+
+  // Red Playhead Cursor
+  const cursorX = currentTick * TICK_WIDTH;
+  rCtx.strokeStyle = "#ef4444";
+  rCtx.lineWidth = 2.2;
+  rCtx.beginPath();
+  rCtx.moveTo(cursorX, 0);
+  rCtx.lineTo(cursorX, stageH);
+  rCtx.stroke();
+
+  rCtx.fillStyle = "#ef4444";
+  rCtx.beginPath();
+  rCtx.moveTo(cursorX - 7, 0);
+  rCtx.lineTo(cursorX + 7, 0);
+  rCtx.lineTo(cursorX, 11);
+  rCtx.closePath();
+  rCtx.fill();
+}
+
+// ============================================================================
+// Touch / Tap Seek on Pitch Roll
+// ============================================================================
+function setupRollInteractions() {
+  const canvas = document.getElementById("rollCanvas");
+  let startX = 0;
+  let moved = false;
+
+  canvas.addEventListener("pointerdown", (e) => {
+    startX = e.clientX;
+    moved = false;
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (Math.abs(e.clientX - startX) > 6) moved = true;
+  });
+  canvas.addEventListener("pointerup", (e) => {
+    if (moved || isRecording) return;
+    const rect = canvas.getBoundingClientRect();
+    const clickX = e.clientX - rect.left;
+    const targetTick = Math.max(0, clickX / TICK_WIDTH);
+    seekToTick(targetTick);
+  });
+}
+
+function seekToTick(tick) {
+  const maxTick = songData.totalBars * PPQ * 4;
+  currentTick = Math.max(0, Math.min(maxTick, tick));
+  if (isPlaying) {
+    stopActiveSounds();
+    playStartTick = currentTick;
+    playStartTime = audioCtx.currentTime;
+    scheduledNoteIds.clear();
+    lastMetroBeat = Math.floor(currentTick / PPQ) - 1;
+    scheduleTakesPlayback(playStartTick, playStartTime);
+  }
+  updatePositionDisplay();
+  renderAll();
+}
+
+function updatePositionDisplay() {
+  const totalBeats = Math.floor(currentTick / PPQ);
+  const bar = Math.floor(totalBeats / 4) + 1;
+  const beat = (totalBeats % 4) + 1;
+  document.getElementById("posBadge").textContent = `${bar}.${beat}`;
+}
+
+// ============================================================================
+// Audio Engine (Guide Synth, Metronome & Playback)
+// ============================================================================
+function ensureAudioCtx() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === "suspended") audioCtx.resume();
+}
+
+function toggleGuideMute() {
+  guideMuted = !guideMuted;
+  const btn = document.getElementById("btnGuideMute");
+  btn.textContent = guideMuted ? "🔇 ガイド音ミュート（スピーカー用）" : "🔊 ガイド音あり（イヤホン用）";
+  btn.classList.toggle("muted", guideMuted);
+  showToast(guideMuted ? "ガイド音をミュートしました" : "ガイド音をオンにしました");
+}
+
+function playGuideNote(pitch, durSec, vol, wave, delaySec) {
+  ensureAudioCtx();
+  const now = audioCtx.currentTime + delaySec;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = wave || "triangle";
+  osc.frequency.setValueAtTime(440 * Math.pow(2, (pitch - 69) / 12), now);
+
+  const peak = Math.max(0.001, (vol || 0.85) * 0.22);
+  gain.gain.setValueAtTime(0.0001, now);
+  gain.gain.linearRampToValueAtTime(peak, now + 0.015);
+  gain.gain.setValueAtTime(peak * 0.85, now + Math.max(0.02, durSec - 0.04));
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + durSec + 0.03);
+
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  osc.start(now);
+  osc.stop(now + durSec + 0.04);
+
+  activeOscillators.push(osc);
+  osc.onended = () => {
+    activeOscillators = activeOscillators.filter(o => o !== osc);
+  };
+}
+
+function playClick(isDownbeat, delaySec = 0) {
+  ensureAudioCtx();
+  const now = audioCtx.currentTime + delaySec;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = "sine";
+  osc.frequency.setValueAtTime(isDownbeat ? 1100 : 750, now);
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.linearRampToValueAtTime(0.18, now + 0.005);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.05);
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  osc.start(now);
+  osc.stop(now + 0.06);
+}
+
+function stopActiveSounds() {
+  activeOscillators.forEach(o => { try { o.stop(); } catch (e) {} });
+  activeOscillators = [];
+  activeTakeSources.forEach(s => { try { s.stop(); } catch (e) {} });
+  activeTakeSources = [];
+}
+
+function togglePlay() {
+  if (isRecording) {
+    stopRec();
+    return;
+  }
+  if (isPlaying) {
+    pausePlay();
+  } else {
+    startPlay(false);
+  }
+}
+
+function startPlay(withCountIn) {
+  ensureAudioCtx();
+  if (isPlaying) return;
+  isPlaying = true;
+  document.getElementById("btnPlay").textContent = "⏸ 一時停止";
+  scheduledNoteIds.clear();
+  lastMetroBeat = Math.floor(currentTick / PPQ) - 1;
+  lastCountBeat = -1;
+
+  const secPerBeat = 60 / songData.bpm;
+  const countInSec = withCountIn ? secPerBeat * 4 : 0;
+  playStartTick = currentTick;
+  playStartTime = audioCtx.currentTime + countInSec;
+
+  scheduleTakesPlayback(playStartTick, playStartTime);
+  animFrameId = requestAnimationFrame(playbackTick);
+}
+
+function pausePlay() {
+  if (isRecording) stopRec();
+  isPlaying = false;
+  document.getElementById("btnPlay").textContent = "▶ 再生";
+  if (animFrameId) cancelAnimationFrame(animFrameId);
+  stopActiveSounds();
+}
+
+function stopAll() {
+  if (isRecording) stopRec();
+  pausePlay();
+  currentTick = 0;
+  updatePositionDisplay();
+  document.getElementById("rollViewport").scrollLeft = 0;
+  renderAll();
+}
+
+function playbackTick() {
+  if (!isPlaying) return;
+  const now = audioCtx.currentTime;
+  const secPerBeat = 60 / songData.bpm;
+  const ticksPerSec = PPQ / secPerBeat;
+
+  if (now < playStartTime) {
+    const remSec = playStartTime - now;
+    const countBeat = 4 - Math.ceil(remSec / secPerBeat);
+    if (countBeat !== lastCountBeat && countBeat >= 0 && countBeat < 4) {
+      lastCountBeat = countBeat;
+      playClick(countBeat === 0, 0);
+      document.getElementById("posBadge").textContent = `-${4 - countBeat}`;
+    }
+    animFrameId = requestAnimationFrame(playbackTick);
+    return;
+  }
+
+  currentTick = playStartTick + (now - playStartTime) * ticksPerSec;
+  const endTick = songData.totalBars * PPQ * 4;
+  if (currentTick >= endTick) {
+    stopAll();
+    return;
+  }
+
+  const lookahead = ticksPerSec * 0.12;
+  const part = songData.parts[selectedPartIndex];
+  if (part && !guideMuted) {
+    part.notes.forEach((n, idx) => {
+      const uid = `${selectedPartIndex}_${idx}_${n.start}`;
+      if (!scheduledNoteIds.has(uid) && n.start >= currentTick - 20 && n.start <= currentTick + lookahead) {
+        scheduledNoteIds.add(uid);
+        const delay = Math.max(0, (n.start - currentTick) / ticksPerSec);
+        const dur = Math.max(0.05, n.duration / ticksPerSec);
+        playGuideNote(n.pitch, dur, part.volume, part.wave, delay);
+      }
+    });
+  }
+
+  // Metronome click (silent during actual recording if guideMuted is ON to avoid mic bleed)
+  if (!(isRecording && guideMuted)) {
+    const beatIdx = Math.floor((currentTick + lookahead) / PPQ);
+    if (beatIdx > lastMetroBeat) {
+      lastMetroBeat = beatIdx;
+      const delay = Math.max(0, (beatIdx * PPQ - currentTick) / ticksPerSec);
+      playClick(beatIdx % 4 === 0, delay);
+    }
+  }
+
+  updatePositionDisplay();
+
+  // Keep playhead centered
+  const viewport = document.getElementById("rollViewport");
+  const cursorX = currentTick * TICK_WIDTH;
+  viewport.scrollLeft = Math.max(0, cursorX - viewport.clientWidth * 0.45);
+
+  renderAll();
+  animFrameId = requestAnimationFrame(playbackTick);
+}
+
+// ============================================================================
+// High-Quality Microphone Recording (iOS/Android Compatible with Auto-Fallback)
+// ============================================================================
+async function toggleRec() {
+  if (isRecording) {
+    stopRec();
+  } else {
+    await startRec();
+  }
+}
+
+async function startRec() {
+  if (isRecording) return;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    showToast("HTTPS環境または対応ブラウザ（Safari / Chrome）で開いてください", true);
+    return;
+  }
+  ensureAudioCtx();
+  if (isPlaying) pausePlay();
+
+  try {
+    // Try music-optimized constraints first, then fallback to standard { audio: true } for iOS/Android compatibility
+    try {
+      recStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false
+        }
+      });
+    } catch (constraintErr) {
+      recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    }
+  } catch (err) {
+    const isGasIframe = window.location.hostname.includes("googleusercontent.com") || window.location.hostname.includes("script.google.com");
+    if (isGasIframe) {
+      showToast("GAS画面の制限でマイクがブロックされました。GitHub Pages等の直URLで開くと録音できます。", true);
+    } else {
+      showToast("マイク許可が拒否されています。ブラウザの設定からマイクを許可してください。", true);
+    }
+    return;
+  }
+
+  recSampleRate = audioCtx.sampleRate || 48000;
+  recChunks = [];
+  recStartTick = Math.max(0, Math.round(currentTick));
+  isRecording = true;
+
+  const btn = document.getElementById("btnRec");
+  btn.textContent = "⏹ 録音停止";
+  btn.classList.add("recording");
+
+  const src = audioCtx.createMediaStreamSource(recStream);
+  const proc = audioCtx.createScriptProcessor(4096, 1, 1);
+  const zeroGain = audioCtx.createGain();
+  zeroGain.gain.value = 0;
+
+  proc.onaudioprocess = (e) => {
+    if (!isRecording) return;
+    if (audioCtx.currentTime >= playStartTime) {
+      recChunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+    }
+  };
+
+  src.connect(proc);
+  proc.connect(zeroGain);
+  zeroGain.connect(audioCtx.destination);
+  recNodes = { src, proc, zeroGain };
+
+  startPlay(true);
+  showToast("4拍カウントイン後に録音開始！");
+}
+
+function stopRec() {
+  if (!isRecording) return;
+  isRecording = false;
+
+  const btn = document.getElementById("btnRec");
+  btn.textContent = "🎙 録音";
+  btn.classList.remove("recording");
+
+  if (recNodes) {
+    try {
+      recNodes.proc.disconnect();
+      recNodes.src.disconnect();
+      recNodes.zeroGain.disconnect();
+    } catch (e) {}
+    recNodes = null;
+  }
+  if (recStream) {
+    recStream.getTracks().forEach(t => t.stop());
+    recStream = null;
+  }
+
+  if (isPlaying) {
+    isPlaying = false;
+    document.getElementById("btnPlay").textContent = "▶ 再生";
+    if (animFrameId) cancelAnimationFrame(animFrameId);
+    stopActiveSounds();
+  }
+
+  const totalSamples = recChunks.reduce((sum, arr) => sum + arr.length, 0);
+  if (totalSamples > recSampleRate * 0.15) {
+    const merged = new Float32Array(totalSamples);
+    let offset = 0;
+    recChunks.forEach(chunk => {
+      merged.set(chunk, offset);
+      offset += chunk.length;
+    });
+
+    const audioBuf = audioCtx.createBuffer(1, totalSamples, recSampleRate);
+    audioBuf.copyToChannel(merged, 0);
+
+    const secPerBeat = 60 / songData.bpm;
+    const ticksPerSec = PPQ / secPerBeat;
+    const durationTick = Math.max(PPQ / 2, Math.round((totalSamples / recSampleRate) * ticksPerSec));
+
+    const peakCount = Math.max(16, Math.min(360, Math.round(durationTick / 60)));
+    const step = Math.max(1, Math.floor(totalSamples / peakCount));
+    const peaks = [];
+    for (let i = 0; i < peakCount; i++) {
+      let maxV = 0;
+      const s0 = i * step;
+      const s1 = Math.min(totalSamples, s0 + step);
+      for (let j = s0; j < s1; j++) {
+        const a = Math.abs(merged[j]);
+        if (a > maxV) maxV = a;
+      }
+      peaks.push(Math.min(1, maxV));
+    }
+
+    const partName = songData.parts[selectedPartIndex]?.name || "Part";
+    recordedTakes.push({
+      id: Date.now() + "_" + Math.random().toString(36).slice(2, 6),
+      partName,
+      startTick: recStartTick,
+      durationTick,
+      audioBuffer: audioBuf,
+      peaks
+    });
+    renderTakesStrip();
+    showToast(`録音を追加しました（${(totalSamples / recSampleRate).toFixed(1)}秒）`);
+  } else {
+    showToast("録音時間が短すぎるため破棄しました", true);
+  }
+
+  recChunks = [];
+  renderAll();
+}
+
+function scheduleTakesPlayback(startTick, audioStartTime) {
+  if (!audioCtx || recordedTakes.length === 0) return;
+  const secPerBeat = 60 / songData.bpm;
+  const ticksPerSec = PPQ / secPerBeat;
+
+  recordedTakes.forEach(take => {
+    const endTick = take.startTick + take.durationTick;
+    if (endTick <= startTick) return;
+
+    const src = audioCtx.createBufferSource();
+    src.buffer = take.audioBuffer;
+    src.connect(audioCtx.destination);
+
+    if (take.startTick >= startTick) {
+      const delaySec = (take.startTick - startTick) / ticksPerSec;
+      src.start(audioStartTime + delaySec, 0);
+    } else {
+      const offsetSec = (startTick - take.startTick) / ticksPerSec;
+      if (offsetSec < take.audioBuffer.duration) {
+        src.start(audioStartTime, offsetSec);
+      }
+    }
+    activeTakeSources.push(src);
+  });
+}
+
+function deleteTake(id) {
+  recordedTakes = recordedTakes.filter(t => t.id !== id);
+  renderTakesStrip();
+  renderAll();
+  showToast("録音セクションを削除しました");
+}
+
+function formatBarBeat(tick) {
+  const beats = Math.floor(tick / PPQ);
+  return `${Math.floor(beats / 4) + 1}.${(beats % 4) + 1}`;
+}
+
+function renderTakesStrip() {
+  const strip = document.getElementById("takesStrip");
+  if (recordedTakes.length === 0) {
+    strip.innerHTML = `<span class="takes-label">🎙 録音:</span><span style="font-size:11px; color:var(--text-muted);">未録音（赤い線の位置から録音開始）</span>`;
+    return;
+  }
+  strip.innerHTML = `<span class="takes-label">🎙 録音:</span>`;
+  recordedTakes.sort((a, b) => a.startTick - b.startTick);
+  recordedTakes.forEach((t, idx) => {
+    const chip = document.createElement("div");
+    chip.className = "take-chip";
+    chip.onclick = (e) => {
+      if (e.target.tagName === "BUTTON") return;
+      seekToTick(t.startTick);
+    };
+
+    const txt = document.createElement("span");
+    txt.textContent = `#${idx + 1} ${formatBarBeat(t.startTick)}〜`;
+
+    const del = document.createElement("button");
+    del.className = "take-del-btn";
+    del.textContent = "×";
+    del.onclick = (e) => {
+      e.stopPropagation();
+      deleteTake(t.id);
+    };
+
+    chip.append(txt, del);
+    strip.appendChild(chip);
+  });
+}
+
+// ============================================================================
+// WAV Export & Spreadsheet 2 Upload
+// ============================================================================
+function openExportModal() {
+  if (recordedTakes.length === 0) {
+    showToast("保存する録音データがありません。先に録音してください。", true);
+    return;
+  }
+  document.getElementById("exportModal").classList.add("open");
+}
+function closeExportModal() {
+  document.getElementById("exportModal").classList.remove("open");
+}
+
+function buildWavBlob() {
+  if (recordedTakes.length === 0) return null;
+  const sampleRate = recordedTakes[0].audioBuffer.sampleRate || 48000;
+  const secPerBeat = 60 / songData.bpm;
+  const ticksPerSec = PPQ / secPerBeat;
+
+  let maxEndSec = 0;
+  recordedTakes.forEach(t => {
+    const endSec = (t.startTick / ticksPerSec) + t.audioBuffer.duration;
+    if (endSec > maxEndSec) maxEndSec = endSec;
+  });
+
+  const totalSamples = Math.max(1, Math.ceil(maxEndSec * sampleRate));
+  const mix = new Float32Array(totalSamples);
+  recordedTakes.forEach(t => {
+    const startSample = Math.floor((t.startTick / ticksPerSec) * sampleRate);
+    const ch = t.audioBuffer.getChannelData(0);
+    for (let i = 0; i < ch.length && (startSample + i) < totalSamples; i++) {
+      mix[startSample + i] += ch[i];
+    }
+  });
+
+  const dataBytes = totalSamples * 2;
+  const buf = new ArrayBuffer(44 + dataBytes);
+  const view = new DataView(buf);
+  const writeStr = (off, s) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
+
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + dataBytes, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, "data");
+  view.setUint32(40, dataBytes, true);
+
+  let pos = 44;
+  for (let i = 0; i < totalSamples; i++) {
+    const s = Math.max(-1, Math.min(1, mix[i]));
+    view.setInt16(pos, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    pos += 2;
+  }
+  return new Blob([buf], { type: "audio/wav" });
+}
+
+function downloadLocalWav() {
+  const blob = buildWavBlob();
+  if (!blob) return;
+  const partName = songData.parts[selectedPartIndex]?.name || "Part";
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${songData.title}_${partName}.wav`;
+  a.click();
+  URL.revokeObjectURL(url);
+  showToast("スマホ端末にWAVを保存しました");
+}
+
+async function submitToSheet2() {
+  const blob = buildWavBlob();
+  if (!blob) return;
+
+  const memberName = document.getElementById("memberNameInput").value.trim() || "名無し";
+  const comment = document.getElementById("recMemoInput").value.trim();
+  const partName = songData.parts[selectedPartIndex]?.name || "Part";
+  localStorage.setItem("singdom_author_name", memberName);
+
+  const btn = document.getElementById("btnUploadSheet2");
+  btn.disabled = true;
+  btn.textContent = "送信中...";
+
+  try {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let binary = "";
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+    }
+    const wavBase64 = btoa(binary);
+
+    const res = await fetch(GAS_WEB_APP_URL, {
+      method: "POST",
+      body: JSON.stringify({
+        action: "save_recording",
+        title: songData.title,
+        partName,
+        memberName,
+        comment,
+        fileName: `${songData.title}_${partName}_${memberName}.wav`,
+        wavBase64
+      })
+    });
+    const data = await res.json();
+    if (data.status !== "ok") throw new Error(data.message || "送信失敗");
+
+    closeExportModal();
+    showToast("スプレッドシート2へ提出完了しました！");
+  } catch (err) {
+    showToast("送信エラー: " + err.message, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "☁️ スプレッドシート2に提出・保存";
+  }
+}
+</script>
+</body>
+</html>
