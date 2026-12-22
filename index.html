@@ -228,7 +228,7 @@
     cursor: pointer;
   }
 
-  /* Guide Mute & Position Row */
+  /* Position & Visual Metronome Row */
   .status-row {
     display: flex;
     align-items: center;
@@ -247,25 +247,38 @@
     min-width: 76px;
     text-align: center;
   }
-  .mute-pill {
+
+  /* Visual Metronome LEDs */
+  .metro-leds {
     flex: 1;
-    background: var(--bg-card);
-    border: 1px solid var(--border);
-    color: var(--text-main);
-    border-radius: 8px;
-    padding: 8px 10px;
-    font-size: 12px;
-    font-weight: 700;
-    cursor: pointer;
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 6px;
+    gap: 10px;
+    background: var(--bg-main);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 12px;
   }
-  .mute-pill.muted {
-    background: rgba(239, 68, 68, 0.2);
-    border-color: var(--rec);
-    color: #fca5a5;
+  .metro-dot {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: #1e293b;
+    border: 1px solid #475569;
+    transition: transform 0.05s, background 0.05s, box-shadow 0.05s;
+  }
+  .metro-dot.active-down {
+    background: #f97316;
+    border-color: #fdba74;
+    box-shadow: 0 0 12px rgba(249, 115, 22, 0.9);
+    transform: scale(1.22);
+  }
+  .metro-dot.active-beat {
+    background: #38bdf8;
+    border-color: #bae6fd;
+    box-shadow: 0 0 10px rgba(56, 189, 248, 0.85);
+    transform: scale(1.15);
   }
 
   /* Big Thumb-Friendly Transport Buttons */
@@ -441,14 +454,17 @@
 <div class="control-deck">
   <div class="takes-strip" id="takesStrip">
     <span class="takes-label">🎙 録音:</span>
-    <span style="font-size:11px; color:var(--text-muted);">未録音（赤い線の位置から録音開始）</span>
+    <span style="font-size:11px; color:var(--text-muted);">未録音（小節の頭から4カウント後に録音開始）</span>
   </div>
 
   <div class="status-row">
     <div class="pos-badge" id="posBadge">1.1</div>
-    <button class="mute-pill" id="btnGuideMute" onclick="toggleGuideMute()">
-      🔊 ガイド音あり（イヤホン用）
-    </button>
+    <div class="metro-leds" id="metroLeds" title="視覚メトロノーム">
+      <span class="metro-dot" id="metroDot0"></span>
+      <span class="metro-dot" id="metroDot1"></span>
+      <span class="metro-dot" id="metroDot2"></span>
+      <span class="metro-dot" id="metroDot3"></span>
+    </div>
   </div>
 
   <div class="transport-row">
@@ -518,7 +534,6 @@ let viewMaxPitch = 74;
 let audioCtx = null;
 let isPlaying = false;
 let isRecording = false;
-let guideMuted = false;
 let currentTick = 0;
 let playStartTime = 0;
 let playStartTick = 0;
@@ -546,6 +561,18 @@ function showToast(msg, isErr = false) {
   el.classList.add("show");
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove("show"), 3800);
+}
+
+// Visual Metronome Lamp Helper
+function setMetroLed(beatIndex0to3) {
+  for (let i = 0; i < 4; i++) {
+    const dot = document.getElementById(`metroDot${i}`);
+    if (!dot) continue;
+    dot.classList.remove("active-down", "active-beat");
+    if (i === beatIndex0to3) {
+      dot.classList.add(i === 0 ? "active-down" : "active-beat");
+    }
+  }
 }
 
 // ============================================================================
@@ -590,7 +617,7 @@ function decodeSongFromString(code) {
     parts: (compact.p || []).map((pt, idx) => ({
       name: pt.n || `Part ${idx + 1}`,
       color: pt.c || PART_COLORS[idx % PART_COLORS.length],
-      wave: pt.w || "triangle",
+      wave: pt.w || "sawtooth",
       volume: typeof pt.v === "number" ? pt.v : 0.85,
       notes: (pt.notes || []).map(arr => ({
         pitch: arr[0],
@@ -851,7 +878,7 @@ function parseMusicXml(xmlText, defaultTitle) {
       parts.push({
         name: pName,
         color: PART_COLORS[parts.length % PART_COLORS.length],
-        wave: "triangle",
+        wave: "sawtooth",
         volume: 0.85,
         notes
       });
@@ -1106,19 +1133,11 @@ function updatePositionDisplay() {
 }
 
 // ============================================================================
-// Audio Engine (Guide Synth, Metronome & Playback)
+// Audio Engine (Warm Filtered Sawtooth Guide Synth, Metronome & Playback)
 // ============================================================================
 function ensureAudioCtx() {
   if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
   if (audioCtx.state === "suspended") audioCtx.resume();
-}
-
-function toggleGuideMute() {
-  guideMuted = !guideMuted;
-  const btn = document.getElementById("btnGuideMute");
-  btn.textContent = guideMuted ? "🔇 ガイド音ミュート（スピーカー用）" : "🔊 ガイド音あり（イヤホン用）";
-  btn.classList.toggle("muted", guideMuted);
-  showToast(guideMuted ? "ガイド音をミュートしました" : "ガイド音をオンにしました");
 }
 
 function playGuideNote(pitch, durSec, vol, wave, delaySec) {
@@ -1134,7 +1153,6 @@ function playGuideNote(pitch, durSec, vol, wave, delaySec) {
   // 2. ローパスフィルター（高音を丸めてウォームな音にする）
   const filter = audioCtx.createBiquadFilter();
   filter.type = "lowpass";
-  // 音の立ち上がりで少し明るくし、その後ウォームに落ち着かせる
   const cutoffPeak = Math.min(2600, Math.max(900, freq * 4.5));
   const cutoffSustain = Math.min(1600, Math.max(600, freq * 2.8));
   filter.frequency.setValueAtTime(cutoffPeak, now);
@@ -1149,7 +1167,6 @@ function playGuideNote(pitch, durSec, vol, wave, delaySec) {
   gain.gain.setValueAtTime(peak * 0.82, now + Math.max(0.025, durSec - 0.04));
   gain.gain.exponentialRampToValueAtTime(0.0001, now + durSec + 0.04);
 
-  // 接続: osc -> filter -> gain -> destination
   osc.connect(filter);
   filter.connect(gain);
   gain.connect(audioCtx.destination);
@@ -1228,6 +1245,7 @@ function pausePlay() {
   document.getElementById("btnPlay").textContent = "▶ 再生";
   if (animFrameId) cancelAnimationFrame(animFrameId);
   stopActiveSounds();
+  setMetroLed(-1);
 }
 
 function stopAll() {
@@ -1235,6 +1253,7 @@ function stopAll() {
   pausePlay();
   currentTick = 0;
   updatePositionDisplay();
+  setMetroLed(-1);
   document.getElementById("rollViewport").scrollLeft = 0;
   renderAll();
 }
@@ -1245,12 +1264,16 @@ function playbackTick() {
   const secPerBeat = 60 / songData.bpm;
   const ticksPerSec = PPQ / secPerBeat;
 
+  // カウントイン中（録音時）
   if (now < playStartTime) {
     const remSec = playStartTime - now;
     const countBeat = 4 - Math.ceil(remSec / secPerBeat);
     if (countBeat !== lastCountBeat && countBeat >= 0 && countBeat < 4) {
       lastCountBeat = countBeat;
-      playClick(countBeat === 0, 0);
+      if (!isRecording) {
+        playClick(countBeat === 0, 0);
+      }
+      setMetroLed(countBeat);
       document.getElementById("posBadge").textContent = `-${4 - countBeat}`;
     }
     animFrameId = requestAnimationFrame(playbackTick);
@@ -1266,7 +1289,9 @@ function playbackTick() {
 
   const lookahead = ticksPerSec * 0.12;
   const part = songData.parts[selectedPartIndex];
-  if (part && !guideMuted) {
+
+  // メロディ（ガイド音）：録音時は自動ミュート
+  if (part && !isRecording) {
     part.notes.forEach((n, idx) => {
       const uid = `${selectedPartIndex}_${idx}_${n.start}`;
       if (!scheduledNoteIds.has(uid) && n.start >= currentTick - 20 && n.start <= currentTick + lookahead) {
@@ -1278,8 +1303,11 @@ function playbackTick() {
     });
   }
 
-  // Metronome click: completely OFF whenever guideMuted is ON (both playback and recording)
-  if (!guideMuted) {
+  // メトロノーム：視覚ランプは常に更新、音は録音時のみ自動ミュート
+  const visualBeatIdx = Math.floor(currentTick / PPQ) % 4;
+  setMetroLed(visualBeatIdx);
+
+  if (!isRecording) {
     const beatIdx = Math.floor((currentTick + lookahead) / PPQ);
     if (beatIdx > lastMetroBeat) {
       lastMetroBeat = beatIdx;
@@ -1330,8 +1358,6 @@ async function startRec() {
   if (isPlaying) pausePlay();
 
   try {
-    // On iOS Safari, disabling echoCancellation forces the OS into low-volume earpiece/call routing.
-    // Keeping standard audio constraints on iOS preserves full media speaker volume and mic sensitivity.
     if (isIOSDevice()) {
       recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } else {
@@ -1357,9 +1383,16 @@ async function startRec() {
     return;
   }
 
+  // 現在の再生バー位置が属する「小節の頭」に揃える
+  const barTicks = PPQ * 4;
+  const barStartTick = Math.floor(Math.max(0, currentTick) / barTicks) * barTicks;
+  currentTick = barStartTick;
+  updatePositionDisplay();
+  renderAll();
+
   recSampleRate = audioCtx.sampleRate || 48000;
   recChunks = [];
-  recStartTick = Math.max(0, Math.round(currentTick));
+  recStartTick = barStartTick;
   isRecording = true;
 
   const btn = document.getElementById("btnRec");
@@ -1384,7 +1417,7 @@ async function startRec() {
   recNodes = { src, proc, zeroGain };
 
   startPlay(true);
-  showToast("4拍カウントイン後に録音開始！");
+  showToast(`ランプに合わせて4拍後に ${formatBarBeat(barStartTick)} から録音開始！`);
 }
 
 function stopRec() {
@@ -1414,6 +1447,7 @@ function stopRec() {
     if (animFrameId) cancelAnimationFrame(animFrameId);
     stopActiveSounds();
   }
+  setMetroLed(-1);
 
   const totalSamples = recChunks.reduce((sum, arr) => sum + arr.length, 0);
   if (totalSamples > recSampleRate * 0.15) {
@@ -1520,7 +1554,7 @@ function formatBarBeat(tick) {
 function renderTakesStrip() {
   const strip = document.getElementById("takesStrip");
   if (recordedTakes.length === 0) {
-    strip.innerHTML = `<span class="takes-label">🎙 録音:</span><span style="font-size:11px; color:var(--text-muted);">未録音（赤い線の位置から録音開始）</span>`;
+    strip.innerHTML = `<span class="takes-label">🎙 録音:</span><span style="font-size:11px; color:var(--text-muted);">未録音（小節の頭から4カウント後に録音開始）</span>`;
     return;
   }
   strip.innerHTML = `<span class="takes-label">🎙 録音:</span>`;
