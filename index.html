@@ -228,7 +228,7 @@
     cursor: pointer;
   }
 
-  /* Position & Visual Metronome Row */
+  /* Position & Mute Icon Row */
   .status-row {
     display: flex;
     align-items: center;
@@ -247,38 +247,26 @@
     min-width: 76px;
     text-align: center;
   }
-
-  /* Visual Metronome LEDs */
-  .metro-leds {
-    flex: 1;
-    display: flex;
+  .mute-icon-btn {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    color: var(--text-main);
+    border-radius: 8px;
+    padding: 6px 14px;
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+    display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 10px;
-    background: var(--bg-main);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 8px 12px;
+    min-width: 48px;
+    height: 36px;
+    transition: background 0.15s, border-color 0.15s, transform 0.06s;
   }
-  .metro-dot {
-    width: 14px;
-    height: 14px;
-    border-radius: 50%;
-    background: #1e293b;
-    border: 1px solid #475569;
-    transition: transform 0.05s, background 0.05s, box-shadow 0.05s;
-  }
-  .metro-dot.active-down {
-    background: #f97316;
-    border-color: #fdba74;
-    box-shadow: 0 0 12px rgba(249, 115, 22, 0.9);
-    transform: scale(1.22);
-  }
-  .metro-dot.active-beat {
-    background: #38bdf8;
-    border-color: #bae6fd;
-    box-shadow: 0 0 10px rgba(56, 189, 248, 0.85);
-    transform: scale(1.15);
+  .mute-icon-btn:active { transform: scale(0.95); }
+  .mute-icon-btn.muted {
+    background: rgba(239, 68, 68, 0.22);
+    border-color: var(--rec);
   }
 
   /* Big Thumb-Friendly Transport Buttons */
@@ -454,21 +442,16 @@
 <div class="control-deck">
   <div class="takes-strip" id="takesStrip">
     <span class="takes-label">🎙 録音:</span>
-    <span style="font-size:11px; color:var(--text-muted);">未録音（小節の頭から4カウント後に録音開始）</span>
+    <span style="font-size:11px; color:var(--text-muted);">未録音（赤い線の位置から録音開始）</span>
   </div>
 
   <div class="status-row">
     <div class="pos-badge" id="posBadge">1.1</div>
-    <div class="metro-leds" id="metroLeds" title="視覚メトロノーム">
-      <span class="metro-dot" id="metroDot0"></span>
-      <span class="metro-dot" id="metroDot1"></span>
-      <span class="metro-dot" id="metroDot2"></span>
-      <span class="metro-dot" id="metroDot3"></span>
-    </div>
+    <button class="mute-icon-btn" id="btnGuideMute" onclick="toggleGuideMute()" title="ガイド音・メトロノームのオン/オフ" aria-label="ミュート切替">🔊</button>
   </div>
 
   <div class="transport-row">
-    <button class="big-btn btn-stop" onclick="stopAll()">⏹ 停止</button>
+    <button class="big-btn btn-stop" id="btnStop" onclick="stopAll()">⏮️ 最初に戻る</button>
     <button class="big-btn btn-play" id="btnPlay" onclick="togglePlay()">▶ 再生</button>
     <button class="big-btn btn-rec" id="btnRec" onclick="toggleRec()">🎙 録音</button>
   </div>
@@ -534,6 +517,7 @@ let viewMaxPitch = 74;
 let audioCtx = null;
 let isPlaying = false;
 let isRecording = false;
+let guideMuted = false;
 let currentTick = 0;
 let playStartTime = 0;
 let playStartTick = 0;
@@ -543,6 +527,11 @@ let activeOscillators = [];
 let activeTakeSources = [];
 let lastMetroBeat = -1;
 let lastCountBeat = -1;
+
+// Visual Metronome (Playhead flash) State
+let metroFlashIntensity = 0;
+let metroFlashIsDownbeat = false;
+let lastVisualBeatNum = -1;
 
 // Recording State
 let recStream = null;
@@ -563,16 +552,21 @@ function showToast(msg, isErr = false) {
   toastTimer = setTimeout(() => el.classList.remove("show"), 3800);
 }
 
-// Visual Metronome Lamp Helper
-function setMetroLed(beatIndex0to3) {
-  for (let i = 0; i < 4; i++) {
-    const dot = document.getElementById(`metroDot${i}`);
-    if (!dot) continue;
-    dot.classList.remove("active-down", "active-beat");
-    if (i === beatIndex0to3) {
-      dot.classList.add(i === 0 ? "active-down" : "active-beat");
-    }
+// Update Stop/Return-to-Start button UI
+function updateStopButtonUI() {
+  const btn = document.getElementById("btnStop");
+  if (!btn) return;
+  if (isPlaying || isRecording) {
+    btn.textContent = "⏹ 停止";
+  } else {
+    btn.textContent = "⏮️ 最初に戻る";
   }
+}
+
+// Trigger playhead flash on each beat
+function triggerMetroFlash(isDownbeat) {
+  metroFlashIntensity = 1.0;
+  metroFlashIsDownbeat = isDownbeat;
 }
 
 // ============================================================================
@@ -585,6 +579,7 @@ window.addEventListener("DOMContentLoaded", () => {
   setupRollInteractions();
   window.addEventListener("resize", renderAll);
   updateEmptyStateUI();
+  updateStopButtonUI();
   renderAll();
 });
 
@@ -1067,22 +1062,41 @@ function renderAll() {
     rCtx.fillRect(rx, waveY + 3, rw, WAVE_BAND_HEIGHT - 6);
   }
 
-  // Red Playhead Cursor
+  // Playhead Cursor with Beat-Sync Flash (Visual Metronome)
   const cursorX = currentTick * TICK_WIDTH;
-  rCtx.strokeStyle = "#ef4444";
-  rCtx.lineWidth = 2.2;
+  const flash = Math.max(0, Math.min(1, metroFlashIntensity));
+  const glowColor = metroFlashIsDownbeat ? "249, 115, 22" : "56, 189, 248";
+
+  rCtx.save();
+  if (flash > 0.02) {
+    // Wide translucent pulse beam behind the playhead
+    rCtx.fillStyle = `rgba(${glowColor}, ${flash * 0.32})`;
+    rCtx.fillRect(cursorX - 6 - flash * 8, 0, 12 + flash * 16, stageH);
+
+    // Glowing line
+    rCtx.shadowColor = `rgba(${glowColor}, ${Math.min(1, flash * 0.95)})`;
+    rCtx.shadowBlur = 14 + flash * 16;
+    rCtx.strokeStyle = flash > 0.45 ? "#ffffff" : `rgb(${glowColor})`;
+    rCtx.lineWidth = 2.6 + flash * 2.8;
+  } else {
+    rCtx.strokeStyle = "#ef4444";
+    rCtx.lineWidth = 2.2;
+  }
   rCtx.beginPath();
   rCtx.moveTo(cursorX, 0);
   rCtx.lineTo(cursorX, stageH);
   rCtx.stroke();
 
-  rCtx.fillStyle = "#ef4444";
+  // Playhead Top Triangle
+  rCtx.fillStyle = flash > 0.05 ? (metroFlashIsDownbeat ? "#fb923c" : "#38bdf8") : "#ef4444";
+  const triSize = 7 + flash * 3;
   rCtx.beginPath();
-  rCtx.moveTo(cursorX - 7, 0);
-  rCtx.lineTo(cursorX + 7, 0);
-  rCtx.lineTo(cursorX, 11);
+  rCtx.moveTo(cursorX - triSize, 0);
+  rCtx.lineTo(cursorX + triSize, 0);
+  rCtx.lineTo(cursorX, 11 + flash * 3);
   rCtx.closePath();
   rCtx.fill();
+  rCtx.restore();
 }
 
 // ============================================================================
@@ -1119,6 +1133,7 @@ function seekToTick(tick) {
     playStartTime = audioCtx.currentTime;
     scheduledNoteIds.clear();
     lastMetroBeat = Math.floor(currentTick / PPQ) - 1;
+    lastVisualBeatNum = Math.floor(currentTick / PPQ) - 1;
     scheduleTakesPlayback(playStartTick, playStartTime);
   }
   updatePositionDisplay();
@@ -1138,6 +1153,14 @@ function updatePositionDisplay() {
 function ensureAudioCtx() {
   if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
   if (audioCtx.state === "suspended") audioCtx.resume();
+}
+
+function toggleGuideMute() {
+  guideMuted = !guideMuted;
+  const btn = document.getElementById("btnGuideMute");
+  btn.textContent = guideMuted ? "🔇" : "🔊";
+  btn.classList.toggle("muted", guideMuted);
+  showToast(guideMuted ? "ガイド音をミュートしました" : "ガイド音をオンにしました");
 }
 
 function playGuideNote(pitch, durSec, vol, wave, delaySec) {
@@ -1226,8 +1249,10 @@ function startPlay(withCountIn) {
   if (isPlaying) return;
   isPlaying = true;
   document.getElementById("btnPlay").textContent = "⏸ 一時停止";
+  updateStopButtonUI();
   scheduledNoteIds.clear();
   lastMetroBeat = Math.floor(currentTick / PPQ) - 1;
+  lastVisualBeatNum = Math.floor(currentTick / PPQ) - 1;
   lastCountBeat = -1;
 
   const secPerBeat = 60 / songData.bpm;
@@ -1245,7 +1270,9 @@ function pausePlay() {
   document.getElementById("btnPlay").textContent = "▶ 再生";
   if (animFrameId) cancelAnimationFrame(animFrameId);
   stopActiveSounds();
-  setMetroLed(-1);
+  metroFlashIntensity = 0;
+  updateStopButtonUI();
+  renderAll();
 }
 
 function stopAll() {
@@ -1253,7 +1280,8 @@ function stopAll() {
   pausePlay();
   currentTick = 0;
   updatePositionDisplay();
-  setMetroLed(-1);
+  metroFlashIntensity = 0;
+  updateStopButtonUI();
   document.getElementById("rollViewport").scrollLeft = 0;
   renderAll();
 }
@@ -1264,18 +1292,23 @@ function playbackTick() {
   const secPerBeat = 60 / songData.bpm;
   const ticksPerSec = PPQ / secPerBeat;
 
+  // Decay visual metronome flash smoothly
+  metroFlashIntensity = Math.max(0, metroFlashIntensity - 0.08);
+
   // カウントイン中（録音時）
   if (now < playStartTime) {
     const remSec = playStartTime - now;
     const countBeat = 4 - Math.ceil(remSec / secPerBeat);
     if (countBeat !== lastCountBeat && countBeat >= 0 && countBeat < 4) {
       lastCountBeat = countBeat;
-      if (!isRecording) {
+      triggerMetroFlash(countBeat === 0);
+      // 録音時は自動ミュート（無音カウントイン）
+      if (!isRecording && !guideMuted) {
         playClick(countBeat === 0, 0);
       }
-      setMetroLed(countBeat);
       document.getElementById("posBadge").textContent = `-${4 - countBeat}`;
     }
+    renderAll();
     animFrameId = requestAnimationFrame(playbackTick);
     return;
   }
@@ -1287,11 +1320,18 @@ function playbackTick() {
     return;
   }
 
+  // Trigger visual metronome flash on the playhead on every beat
+  const currentBeatNum = Math.floor(currentTick / PPQ);
+  if (currentBeatNum > lastVisualBeatNum) {
+    lastVisualBeatNum = currentBeatNum;
+    triggerMetroFlash(currentBeatNum % 4 === 0);
+  }
+
   const lookahead = ticksPerSec * 0.12;
   const part = songData.parts[selectedPartIndex];
 
-  // メロディ（ガイド音）：録音時は自動ミュート
-  if (part && !isRecording) {
+  // メロディ（ガイド音）：ミュートON または 録音時は無音
+  if (part && !guideMuted && !isRecording) {
     part.notes.forEach((n, idx) => {
       const uid = `${selectedPartIndex}_${idx}_${n.start}`;
       if (!scheduledNoteIds.has(uid) && n.start >= currentTick - 20 && n.start <= currentTick + lookahead) {
@@ -1303,11 +1343,8 @@ function playbackTick() {
     });
   }
 
-  // メトロノーム：視覚ランプは常に更新、音は録音時のみ自動ミュート
-  const visualBeatIdx = Math.floor(currentTick / PPQ) % 4;
-  setMetroLed(visualBeatIdx);
-
-  if (!isRecording) {
+  // メトロノーム音：ミュートON または 録音時は無音
+  if (!guideMuted && !isRecording) {
     const beatIdx = Math.floor((currentTick + lookahead) / PPQ);
     if (beatIdx > lastMetroBeat) {
       lastMetroBeat = beatIdx;
@@ -1383,21 +1420,16 @@ async function startRec() {
     return;
   }
 
-  // 現在の再生バー位置が属する「小節の頭」に揃える
-  const barTicks = PPQ * 4;
-  const barStartTick = Math.floor(Math.max(0, currentTick) / barTicks) * barTicks;
-  currentTick = barStartTick;
-  updatePositionDisplay();
-  renderAll();
-
+  // 再生バーの現在位置から録音開始（元に戻した仕様）
   recSampleRate = audioCtx.sampleRate || 48000;
   recChunks = [];
-  recStartTick = barStartTick;
+  recStartTick = Math.max(0, Math.round(currentTick));
   isRecording = true;
 
   const btn = document.getElementById("btnRec");
   btn.textContent = "⏹ 録音停止";
   btn.classList.add("recording");
+  updateStopButtonUI();
 
   const src = audioCtx.createMediaStreamSource(recStream);
   const proc = audioCtx.createScriptProcessor(4096, 1, 1);
@@ -1417,7 +1449,7 @@ async function startRec() {
   recNodes = { src, proc, zeroGain };
 
   startPlay(true);
-  showToast(`ランプに合わせて4拍後に ${formatBarBeat(barStartTick)} から録音開始！`);
+  showToast("4拍カウントイン後に録音開始！");
 }
 
 function stopRec() {
@@ -1447,7 +1479,8 @@ function stopRec() {
     if (animFrameId) cancelAnimationFrame(animFrameId);
     stopActiveSounds();
   }
-  setMetroLed(-1);
+  metroFlashIntensity = 0;
+  updateStopButtonUI();
 
   const totalSamples = recChunks.reduce((sum, arr) => sum + arr.length, 0);
   if (totalSamples > recSampleRate * 0.15) {
@@ -1554,7 +1587,7 @@ function formatBarBeat(tick) {
 function renderTakesStrip() {
   const strip = document.getElementById("takesStrip");
   if (recordedTakes.length === 0) {
-    strip.innerHTML = `<span class="takes-label">🎙 録音:</span><span style="font-size:11px; color:var(--text-muted);">未録音（小節の頭から4カウント後に録音開始）</span>`;
+    strip.innerHTML = `<span class="takes-label">🎙 録音:</span><span style="font-size:11px; color:var(--text-muted);">未録音（赤い線の位置から録音開始）</span>`;
     return;
   }
   strip.innerHTML = `<span class="takes-label">🎙 録音:</span>`;
