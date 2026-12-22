@@ -1124,21 +1124,38 @@ function toggleGuideMute() {
 function playGuideNote(pitch, durSec, vol, wave, delaySec) {
   ensureAudioCtx();
   const now = audioCtx.currentTime + delaySec;
+  const freq = 440 * Math.pow(2, (pitch - 69) / 12);
+
+  // 1. オシレーター（ノコギリ波）
   const osc = audioCtx.createOscillator();
+  osc.type = "sawtooth";
+  osc.frequency.setValueAtTime(freq, now);
+
+  // 2. ローパスフィルター（高音を丸めてウォームな音にする）
+  const filter = audioCtx.createBiquadFilter();
+  filter.type = "lowpass";
+  // 音の立ち上がりで少し明るくし、その後ウォームに落ち着かせる
+  const cutoffPeak = Math.min(2600, Math.max(900, freq * 4.5));
+  const cutoffSustain = Math.min(1600, Math.max(600, freq * 2.8));
+  filter.frequency.setValueAtTime(cutoffPeak, now);
+  filter.frequency.exponentialRampToValueAtTime(cutoffSustain, now + 0.08);
+  filter.Q.setValueAtTime(0.8, now);
+
+  // 3. 音量エンベロープ（クリックノイズ防止）
   const gain = audioCtx.createGain();
-  osc.type = wave || "triangle";
-  osc.frequency.setValueAtTime(440 * Math.pow(2, (pitch - 69) / 12), now);
-
-  const peak = Math.max(0.001, (vol || 0.85) * 0.22);
+  const peak = Math.max(0.001, (vol || 0.85) * 0.24);
   gain.gain.setValueAtTime(0.0001, now);
-  gain.gain.linearRampToValueAtTime(peak, now + 0.015);
-  gain.gain.setValueAtTime(peak * 0.85, now + Math.max(0.02, durSec - 0.04));
-  gain.gain.exponentialRampToValueAtTime(0.0001, now + durSec + 0.03);
+  gain.gain.linearRampToValueAtTime(peak, now + 0.018);
+  gain.gain.setValueAtTime(peak * 0.82, now + Math.max(0.025, durSec - 0.04));
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + durSec + 0.04);
 
-  osc.connect(gain);
+  // 接続: osc -> filter -> gain -> destination
+  osc.connect(filter);
+  filter.connect(gain);
   gain.connect(audioCtx.destination);
+
   osc.start(now);
-  osc.stop(now + durSec + 0.04);
+  osc.stop(now + durSec + 0.05);
 
   activeOscillators.push(osc);
   osc.onended = () => {
