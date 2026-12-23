@@ -528,7 +528,7 @@ let activeTakeSources = [];
 let lastMetroBeat = -1;
 let lastCountBeat = -1;
 
-// Visual Metronome (Playhead flash) State
+// Visual Metronome (Subtle Playhead pulse) State
 let metroFlashIntensity = 0;
 let metroFlashIsDownbeat = false;
 let lastVisualBeatNum = -1;
@@ -563,7 +563,7 @@ function updateStopButtonUI() {
   }
 }
 
-// Trigger playhead flash on each beat
+// Trigger subtle playhead pulse on each beat
 function triggerMetroFlash(isDownbeat) {
   metroFlashIntensity = 1.0;
   metroFlashIsDownbeat = isDownbeat;
@@ -1062,22 +1062,22 @@ function renderAll() {
     rCtx.fillRect(rx, waveY + 3, rw, WAVE_BAND_HEIGHT - 6);
   }
 
-  // Playhead Cursor with Beat-Sync Flash (Visual Metronome)
+  // Playhead Cursor with Subtle Beat-Sync Pulse (Visual Metronome)
   const cursorX = currentTick * TICK_WIDTH;
   const flash = Math.max(0, Math.min(1, metroFlashIntensity));
   const glowColor = metroFlashIsDownbeat ? "249, 115, 22" : "56, 189, 248";
 
   rCtx.save();
   if (flash > 0.02) {
-    // Wide translucent pulse beam behind the playhead
-    rCtx.fillStyle = `rgba(${glowColor}, ${flash * 0.32})`;
-    rCtx.fillRect(cursorX - 6 - flash * 8, 0, 12 + flash * 16, stageH);
+    // Gentle translucent glow behind the playhead (no blinding white flash)
+    rCtx.fillStyle = `rgba(${glowColor}, ${flash * 0.14})`;
+    rCtx.fillRect(cursorX - 3 - flash * 3, 0, 6 + flash * 6, stageH);
 
-    // Glowing line
-    rCtx.shadowColor = `rgba(${glowColor}, ${Math.min(1, flash * 0.95)})`;
-    rCtx.shadowBlur = 14 + flash * 16;
-    rCtx.strokeStyle = flash > 0.45 ? "#ffffff" : `rgb(${glowColor})`;
-    rCtx.lineWidth = 2.6 + flash * 2.8;
+    // Subtle colored pulse line
+    rCtx.shadowColor = `rgba(${glowColor}, ${flash * 0.45})`;
+    rCtx.shadowBlur = 4 + flash * 6;
+    rCtx.strokeStyle = `rgba(${glowColor}, ${0.75 + flash * 0.25})`;
+    rCtx.lineWidth = 2.2 + flash * 1.2;
   } else {
     rCtx.strokeStyle = "#ef4444";
     rCtx.lineWidth = 2.2;
@@ -1087,13 +1087,13 @@ function renderAll() {
   rCtx.lineTo(cursorX, stageH);
   rCtx.stroke();
 
-  // Playhead Top Triangle
-  rCtx.fillStyle = flash > 0.05 ? (metroFlashIsDownbeat ? "#fb923c" : "#38bdf8") : "#ef4444";
-  const triSize = 7 + flash * 3;
+  // Playhead Top Triangle (subtle size & tint pulse)
+  rCtx.fillStyle = flash > 0.05 ? (metroFlashIsDownbeat ? "#f97316" : "#38bdf8") : "#ef4444";
+  const triSize = 7 + flash * 1.5;
   rCtx.beginPath();
   rCtx.moveTo(cursorX - triSize, 0);
   rCtx.lineTo(cursorX + triSize, 0);
-  rCtx.lineTo(cursorX, 11 + flash * 3);
+  rCtx.lineTo(cursorX, 11 + flash * 1.5);
   rCtx.closePath();
   rCtx.fill();
   rCtx.restore();
@@ -1292,8 +1292,8 @@ function playbackTick() {
   const secPerBeat = 60 / songData.bpm;
   const ticksPerSec = PPQ / secPerBeat;
 
-  // Decay visual metronome flash smoothly
-  metroFlashIntensity = Math.max(0, metroFlashIntensity - 0.08);
+  // Decay visual metronome pulse smoothly
+  metroFlashIntensity = Math.max(0, metroFlashIntensity - 0.12);
 
   // カウントイン中（録音時）
   if (now < playStartTime) {
@@ -1320,7 +1320,7 @@ function playbackTick() {
     return;
   }
 
-  // Trigger visual metronome flash on the playhead on every beat
+  // Trigger visual metronome pulse on the playhead on every beat
   const currentBeatNum = Math.floor(currentTick / PPQ);
   if (currentBeatNum > lastVisualBeatNum) {
     lastVisualBeatNum = currentBeatNum;
@@ -1420,7 +1420,7 @@ async function startRec() {
     return;
   }
 
-  // 再生バーの現在位置から録音開始（元に戻した仕様）
+  // 再生バーの現在位置から録音開始
   recSampleRate = audioCtx.sampleRate || 48000;
   recChunks = [];
   recStartTick = Math.max(0, Math.round(currentTick));
