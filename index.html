@@ -1302,8 +1302,8 @@ function playbackTick() {
     if (countBeat !== lastCountBeat && countBeat >= 0 && countBeat < 4) {
       lastCountBeat = countBeat;
       triggerMetroFlash(countBeat === 0);
-      // 録音時は自動ミュート（無音カウントイン）
-      if (!isRecording && !guideMuted) {
+      // 録音時でもカウントインの音は鳴らす（音源・メトロノームは録音中ミュート）
+      if (!guideMuted || isRecording) {
         playClick(countBeat === 0, 0);
       }
       document.getElementById("posBadge").textContent = `-${4 - countBeat}`;
@@ -1573,6 +1573,12 @@ function scheduleTakesPlayback(startTick, audioStartTime) {
 }
 
 function deleteTake(id) {
+  const target = recordedTakes.find(t => t.id === id);
+  if (!target) return;
+  const label = `${formatBarBeat(target.startTick)}〜`;
+  if (!confirm(`録音セクション（${label}）を削除してもよろしいですか？`)) {
+    return;
+  }
   recordedTakes = recordedTakes.filter(t => t.id !== id);
   renderTakesStrip();
   renderAll();
